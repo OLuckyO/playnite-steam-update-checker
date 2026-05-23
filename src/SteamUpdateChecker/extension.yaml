@@ -1,0 +1,9 @@
+Id: SteamUpdateChecker_dc6d19b6-72ba-479c-8d04-0a360dd1399e
+Name: Steam Update Checker
+Author: zb
+Version: 0.1.0
+Module: SteamUpdateChecker.dll
+Type: GenericPlugin
+Links:
+    - Name: GitHub
+      Url: https://github.com/zb/playnite-steam-update-checker

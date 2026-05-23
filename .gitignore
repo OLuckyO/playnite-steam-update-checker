@@ -1,0 +1,10 @@
+bin/
+obj/
+dist/
+packages/
+.vs/
+*.user
+*.suo
+*.nupkg
+*.pext
+TestResults/
