@@ -18,7 +18,7 @@ namespace SteamUpdateChecker
                 "Settings.AutoScanOnStartup"));
 
             root.Children.Add(CreateCheckBox(
-                "\u9759\u9ed8\u68c0\u67e5\u53d1\u73b0\u66f4\u65b0\u65f6\u663e\u793a\u901a\u77e5",
+                "\u9759\u9ed8\u68c0\u67e5\u540e\u5728 Playnite \u901a\u77e5\u680f\u63d0\u793a",
                 "Settings.ShowNotificationAfterStartupScan"));
 
             root.Children.Add(CreateCheckBox(
@@ -26,8 +26,8 @@ namespace SteamUpdateChecker
                 "Settings.ShowSidebarIndicator"));
 
             root.Children.Add(CreateCheckBox(
-                "\u5728\u9876\u90e8\u680f\u663e\u793a Steam \u5f85\u66f4\u65b0\u6309\u94ae",
-                "Settings.ShowTopPanelIndicator"));
+                "\u5728\u6e38\u620f\u8be6\u60c5\u91cc\u663e\u793a Steam \u66f4\u65b0\u72b6\u6001",
+                "Settings.ShowGameDetailsStatus"));
 
             var delayPanel = new StackPanel
             {

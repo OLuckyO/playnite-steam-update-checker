@@ -11,15 +11,15 @@ namespace SteamUpdateChecker
         public bool AutoScanOnStartup { get; set; }
         public bool ShowNotificationAfterStartupScan { get; set; }
         public bool ShowSidebarIndicator { get; set; }
-        public bool ShowTopPanelIndicator { get; set; }
+        public bool ShowGameDetailsStatus { get; set; }
         public int StartupScanDelaySeconds { get; set; }
 
         public SteamUpdateCheckerSettings()
         {
             AutoScanOnStartup = false;
-            ShowNotificationAfterStartupScan = true;
+            ShowNotificationAfterStartupScan = false;
             ShowSidebarIndicator = true;
-            ShowTopPanelIndicator = true;
+            ShowGameDetailsStatus = true;
             StartupScanDelaySeconds = 10;
         }
 
@@ -30,7 +30,7 @@ namespace SteamUpdateChecker
                 AutoScanOnStartup = AutoScanOnStartup,
                 ShowNotificationAfterStartupScan = ShowNotificationAfterStartupScan,
                 ShowSidebarIndicator = ShowSidebarIndicator,
-                ShowTopPanelIndicator = ShowTopPanelIndicator,
+                ShowGameDetailsStatus = ShowGameDetailsStatus,
                 StartupScanDelaySeconds = StartupScanDelaySeconds
             };
         }
@@ -74,6 +74,7 @@ namespace SteamUpdateChecker
         {
             plugin.SavePluginSettings(Settings);
             plugin.RefreshUiExtensionItems();
+            plugin.NotifyGameDetailsStatusChanged();
         }
 
         public bool VerifySettings(out List<string> errors)

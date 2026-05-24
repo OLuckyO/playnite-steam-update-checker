@@ -1,7 +1,7 @@
 Id: SteamUpdateChecker_dc6d19b6-72ba-479c-8d04-0a360dd1399e
 Name: Steam Update Checker
 Author: zb
-Version: 0.2.0
+Version: 0.3.1
 Module: SteamUpdateChecker.dll
 Type: GenericPlugin
 Links:
