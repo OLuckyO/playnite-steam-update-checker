@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("")]
 [assembly: AssemblyProduct("Steam Update Checker")]
-[assembly: AssemblyCopyright("Copyright © 2026 zb")]
+[assembly: AssemblyCopyright("Copyright (c) 2026 OLuckyO")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]
 

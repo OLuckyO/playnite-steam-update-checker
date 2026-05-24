@@ -1,0 +1,10 @@
+AddonId: SteamUpdateChecker_dc6d19b6-72ba-479c-8d04-0a360dd1399e
+Packages:
+  - Version: 0.3.1
+    RequiredApiVersion: 6.16.0
+    ReleaseDate: 2026-05-24
+    PackageUrl: https://github.com/OLuckyO/playnite-steam-update-checker/releases/download/v0.3.1/SteamUpdateChecker.pext
+    Changelog:
+      - Initial public release.
+      - Checks Steam update and patch events for non-Steam games.
+      - Adds sidebar, top-panel progress, game-details status, settings, and cached update details.

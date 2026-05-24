@@ -609,7 +609,6 @@ namespace SteamUpdateChecker
                 var results = inputs.Select(input => new ReferenceTimeUpdateResult
                 {
                     GameId = input.GameId,
-                    GameName = input.GameName,
                     InstallSize = CalculateInstallSize(input.InstallDirectory)
                 }).ToList();
 
@@ -625,7 +624,6 @@ namespace SteamUpdateChecker
                 .Select(game => new ReferenceTimeUpdateInput
                 {
                     GameId = game.Id,
-                    GameName = game.Name,
                     InstallDirectory = ExpandGameString(game, game.InstallDirectory)
                 })
                 .ToList();
@@ -1066,14 +1064,12 @@ namespace SteamUpdateChecker
         private sealed class ReferenceTimeUpdateInput
         {
             public Guid GameId { get; set; }
-            public string GameName { get; set; }
             public string InstallDirectory { get; set; }
         }
 
         private sealed class ReferenceTimeUpdateResult
         {
             public Guid GameId { get; set; }
-            public string GameName { get; set; }
             public ulong? InstallSize { get; set; }
         }
     }

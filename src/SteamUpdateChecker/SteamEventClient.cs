@@ -26,7 +26,9 @@ namespace SteamUpdateChecker
             {
                 Timeout = TimeSpan.FromSeconds(20)
             };
-            httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("SteamUpdateChecker/0.1");
+            var version = typeof(SteamEventClient).Assembly.GetName().Version;
+            httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
+                "SteamUpdateChecker/" + (version == null ? "0.0" : version.ToString(3)));
 
             serializer = new JavaScriptSerializer
             {

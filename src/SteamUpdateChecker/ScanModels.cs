@@ -23,7 +23,6 @@ namespace SteamUpdateChecker
     {
         public Game Game { get; set; }
         public string Name { get; set; }
-        public string SourceName { get; set; }
         public bool IsInstalled { get; set; }
         public bool IsSteamLibraryGame { get; set; }
         public int? AppId { get; set; }

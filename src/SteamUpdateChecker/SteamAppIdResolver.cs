@@ -62,7 +62,6 @@ namespace SteamUpdateChecker
             {
                 Game = game,
                 Name = game.Name,
-                SourceName = game.Source == null ? null : game.Source.Name,
                 IsInstalled = game.IsInstalled,
                 IsSteamLibraryGame = IsSteamLibraryGame(game),
                 AppId = appId,
