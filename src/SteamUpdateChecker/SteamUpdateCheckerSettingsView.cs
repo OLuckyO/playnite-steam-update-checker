@@ -14,7 +14,7 @@ namespace SteamUpdateChecker
             };
 
             root.Children.Add(CreateCheckBox(
-                "\u542f\u52a8 Playnite \u540e\u81ea\u52a8\u9759\u9ed8\u68c0\u67e5",
+                "\u542f\u52a8 Playnite \u540e\u81ea\u52a8\u9759\u9ed8\u68c0\u67e5\uff08\u9876\u680f\u663e\u793a\u8fdb\u5ea6\uff0c\u4e0b\u6b21\u542f\u52a8\u751f\u6548\uff09",
                 "Settings.AutoScanOnStartup"));
 
             root.Children.Add(CreateCheckBox(

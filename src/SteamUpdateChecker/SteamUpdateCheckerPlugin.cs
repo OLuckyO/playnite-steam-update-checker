@@ -29,6 +29,8 @@ namespace SteamUpdateChecker
         private readonly SteamUpdateCheckerSettingsViewModel settings;
 
         private SidebarItem sidebarItem;
+        private TopPanelItem topPanelItem;
+        private TextBlock topPanelText;
         private bool isScanning;
         private int scanProgressValue;
         private int scanProgressMaximum;
@@ -86,6 +88,12 @@ namespace SteamUpdateChecker
                     Description = "\u68c0\u67e5 Steam \u66f4\u65b0\u52a8\u6001",
                     MenuSection = "@Steam Update Checker",
                     Action = _ => StartManualScan()
+                },
+                new MainMenuItem
+                {
+                    Description = "\u8bbe\u7f6e...",
+                    MenuSection = "@Steam Update Checker",
+                    Action = _ => PlayniteApi.MainView.OpenPluginSettings(Id)
                 }
             };
         }
@@ -133,7 +141,9 @@ namespace SteamUpdateChecker
 
         public override IEnumerable<TopPanelItem> GetTopPanelItems()
         {
-            return Enumerable.Empty<TopPanelItem>();
+            EnsureUiItems();
+            RefreshUiExtensionItems();
+            return new[] { topPanelItem };
         }
 
         public void StartManualScan()
@@ -182,6 +192,7 @@ namespace SteamUpdateChecker
             sidebarItem.Title = "Steam \u5f85\u66f4\u65b0: " + pendingCount;
             sidebarItem.ProgressMaximum = 100;
             sidebarItem.ProgressValue = 0;
+            RefreshTopPanelItem();
         }
 
         internal List<Game> GetPendingUpdateGames()
@@ -242,7 +253,42 @@ namespace SteamUpdateChecker
                 scanProgressMaximum = 0;
             }
 
-            BeginOnUi(() => ExecuteScanWithGlobalProgress(trigger, gameIds));
+            BeginOnUi(RefreshUiExtensionItems);
+
+            if (trigger == ScanTrigger.Startup)
+            {
+                Task.Run(() => ExecuteScanSilently(trigger, gameIds));
+            }
+            else
+            {
+                BeginOnUi(() => ExecuteScanWithGlobalProgress(trigger, gameIds));
+            }
+        }
+
+        private void ExecuteScanSilently(ScanTrigger trigger, List<Guid> gameIds)
+        {
+            ScanSummary summary = null;
+            Exception failure = null;
+
+            try
+            {
+                UpdateTopPanelProgress(0, 0, "\u51c6\u5907\u68c0\u67e5 Steam \u66f4\u65b0...");
+
+                if (trigger == ScanTrigger.Startup && settings.Settings.StartupScanDelaySeconds > 0)
+                {
+                    Thread.Sleep(TimeSpan.FromSeconds(settings.Settings.StartupScanDelaySeconds));
+                }
+
+                var inputs = InvokeOnUi(() => BuildInputs(gameIds));
+                summary = RunScan(inputs, CancellationToken.None, UpdateTopPanelProgress);
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+                logger.Error(exception, "Steam update scan failed.");
+            }
+
+            BeginOnUi(() => CompleteScan(trigger, summary ?? new ScanSummary(), failure));
         }
 
         private void ExecuteScanWithGlobalProgress(ScanTrigger trigger, List<Guid> gameIds)
@@ -264,7 +310,10 @@ namespace SteamUpdateChecker
                     }
 
                     var inputs = progress.MainDispatcher.Invoke(() => BuildInputs(gameIds));
-                    summary = RunScan(inputs, progress);
+                    summary = RunScan(
+                        inputs,
+                        progress.CancelToken,
+                        (value, maximum, text) => UpdateGlobalProgress(progress, value, maximum, text));
                 }
                 catch (OperationCanceledException)
                 {
@@ -309,11 +358,14 @@ namespace SteamUpdateChecker
                 .ToList();
         }
 
-        private ScanSummary RunScan(List<GameScanInput> inputs, GlobalProgressActionArgs progress)
+        private ScanSummary RunScan(
+            List<GameScanInput> inputs,
+            CancellationToken cancellationToken,
+            Action<int, int, string> updateProgress)
         {
             var summary = new ScanSummary();
 
-            UpdateGlobalProgress(progress, 0, inputs.Count, "\u5f00\u59cb\u68c0\u67e5 Steam \u66f4\u65b0...");
+            updateProgress(0, inputs.Count, "\u5f00\u59cb\u68c0\u67e5 Steam \u66f4\u65b0...");
 
             using (var client = new SteamEventClient())
             {
@@ -322,17 +374,16 @@ namespace SteamUpdateChecker
 
                 for (var index = 0; index < inputs.Count; index++)
                 {
-                    progress.CancelToken.ThrowIfCancellationRequested();
+                    cancellationToken.ThrowIfCancellationRequested();
 
                     var input = inputs[index];
                     var currentProgress = index + 1;
-                    UpdateGlobalProgress(
-                        progress,
+                    updateProgress(
                         currentProgress,
                         inputs.Count,
                         "\u6b63\u5728\u68c0\u67e5 " + input.Name + " (" + currentProgress + "/" + inputs.Count + ")");
 
-                    summary.Results.Add(ScanGame(input, client, eventCache, errorCache, progress.CancelToken));
+                    summary.Results.Add(ScanGame(input, client, eventCache, errorCache, cancellationToken));
                 }
             }
 
@@ -341,13 +392,24 @@ namespace SteamUpdateChecker
 
         private void UpdateGlobalProgress(GlobalProgressActionArgs progress, int value, int maximum, string text)
         {
-            scanProgressValue = value;
-            scanProgressMaximum = maximum;
+            SetScanProgress(value, maximum);
 
             progress.IsIndeterminate = maximum <= 0;
             progress.ProgressMaxValue = Math.Max(1, maximum);
             progress.CurrentProgressValue = value;
             progress.Text = text;
+        }
+
+        private void UpdateTopPanelProgress(int value, int maximum, string text)
+        {
+            SetScanProgress(value, maximum);
+        }
+
+        private void SetScanProgress(int value, int maximum)
+        {
+            scanProgressValue = value;
+            scanProgressMaximum = maximum;
+            BeginOnUi(RefreshTopPanelItem);
         }
 
         private void CompleteScan(ScanTrigger trigger, ScanSummary summary, Exception failure)
@@ -597,14 +659,86 @@ namespace SteamUpdateChecker
                 };
             }
 
+            if (topPanelItem == null)
+            {
+                topPanelItem = new TopPanelItem
+                {
+                    Icon = CreateTopPanelContent(),
+                    Title = "\u68c0\u67e5 Steam \u66f4\u65b0",
+                    Visible = false,
+                    Activated = ShowLastScanResults
+                };
+            }
+        }
+
+        private void RefreshTopPanelItem()
+        {
+            if (topPanelItem == null)
+            {
+                return;
+            }
+
+            topPanelItem.Visible = isScanning;
+            if (!isScanning)
+            {
+                topPanelItem.Title = "\u68c0\u67e5 Steam \u66f4\u65b0";
+                if (topPanelText != null)
+                {
+                    topPanelText.Text = string.Empty;
+                }
+
+                return;
+            }
+
+            var text = scanProgressMaximum > 0
+                ? "Steam \u68c0\u67e5 " + scanProgressValue + "/" + scanProgressMaximum
+                : "Steam \u68c0\u67e5\u4e2d...";
+
+            topPanelItem.Title = text;
+            if (topPanelText != null)
+            {
+                topPanelText.Text = text;
+            }
         }
 
         private static Path CreateSidebarIcon()
         {
+            return CreateSyncIcon(24);
+        }
+
+        private StackPanel CreateTopPanelContent()
+        {
+            var panel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 8, 0)
+            };
+
+            panel.Children.Add(CreateSyncIcon(16));
+
+            topPanelText = new TextBlock
+            {
+                Text = "Steam \u68c0\u67e5\u4e2d...",
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 12
+            };
+            topPanelText.SetBinding(TextBlock.ForegroundProperty, new Binding("Foreground")
+            {
+                RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Control), 1)
+            });
+
+            panel.Children.Add(topPanelText);
+            return panel;
+        }
+
+        private static Path CreateSyncIcon(double size)
+        {
             var icon = new Path
             {
-                Width = 24,
-                Height = 24,
+                Width = size,
+                Height = size,
                 Stretch = Stretch.Uniform,
                 Data = Geometry.Parse("M17.65 6.35C16.2 4.9 14.21 4 12 4C7.58 4 4.02 7.58 4.02 12S7.58 20 12 20C15.73 20 18.84 17.45 19.73 14H17.65C16.82 16.33 14.6 18 12 18C8.69 18 6 15.31 6 12S8.69 6 12 6C13.66 6 15.14 6.69 16.22 7.78L13 11H20V4L17.65 6.35Z"),
                 VerticalAlignment = VerticalAlignment.Center,
