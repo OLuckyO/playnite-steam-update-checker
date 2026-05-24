@@ -7,7 +7,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace SteamUpdateChecker
@@ -150,6 +154,25 @@ namespace SteamUpdateChecker
                 lastSummary.ToDialogText(lastTagChanges.Added, lastTagChanges.Removed));
         }
 
+        public void ShowPendingUpdatesWindow()
+        {
+            var window = PlayniteApi.Dialogs.CreateWindow(new WindowCreationOptions
+            {
+                ShowCloseButton = true,
+                ShowMaximizeButton = false,
+                ShowMinimizeButton = false
+            });
+
+            window.Title = "Steam Update Checker";
+            window.Width = 420;
+            window.Height = 560;
+            window.MinWidth = 320;
+            window.MinHeight = 360;
+            window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            window.Content = new PendingUpdatesView(this);
+            window.ShowDialog();
+        }
+
         public void RefreshUiExtensionItems()
         {
             EnsureUiItems();
@@ -157,7 +180,7 @@ namespace SteamUpdateChecker
             var pendingCount = GetPendingUpdateGames().Count;
             sidebarItem.Visible = settings.Settings.ShowSidebarIndicator && pendingCount > 0;
             sidebarItem.Title = "Steam \u5f85\u66f4\u65b0: " + pendingCount;
-            sidebarItem.ProgressMaximum = 0;
+            sidebarItem.ProgressMaximum = 100;
             sidebarItem.ProgressValue = 0;
         }
 
@@ -565,13 +588,34 @@ namespace SteamUpdateChecker
             {
                 sidebarItem = new SidebarItem
                 {
-                    Type = SiderbarItemType.View,
+                    Type = SiderbarItemType.Button,
+                    Icon = CreateSidebarIcon(),
+                    IconPadding = new Thickness(8),
                     Title = "Steam \u5f85\u66f4\u65b0: 0",
                     Visible = true,
-                    Opened = () => new PendingUpdatesView(this)
+                    Activated = ShowPendingUpdatesWindow
                 };
             }
 
+        }
+
+        private static Path CreateSidebarIcon()
+        {
+            var icon = new Path
+            {
+                Width = 24,
+                Height = 24,
+                Stretch = Stretch.Uniform,
+                Data = Geometry.Parse("M17.65 6.35C16.2 4.9 14.21 4 12 4C7.58 4 4.02 7.58 4.02 12S7.58 20 12 20C15.73 20 18.84 17.45 19.73 14H17.65C16.82 16.33 14.6 18 12 18C8.69 18 6 15.31 6 12S8.69 6 12 6C13.66 6 15.14 6.69 16.22 7.78L13 11H20V4L17.65 6.35Z"),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+
+            icon.SetBinding(Shape.FillProperty, new Binding("Foreground")
+            {
+                RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(Control), 1)
+            });
+            return icon;
         }
 
         internal void NotifyGameDetailsStatusChanged()
