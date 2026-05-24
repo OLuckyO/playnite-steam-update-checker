@@ -1,19 +1,35 @@
 using Playnite.SDK;
+using Playnite.SDK.Events;
 using Playnite.SDK.Models;
 using Playnite.SDK.Plugins;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace SteamUpdateChecker
 {
     public sealed class SteamUpdateCheckerPlugin : GenericPlugin
     {
         private const string UpdateTagName = "Steam Update Available";
+        private const string NotificationId = "SteamUpdateChecker.UpdateStatus";
         private static readonly ILogger logger = LogManager.GetLogger();
 
         private readonly SteamAppIdResolver appIdResolver;
         private readonly Guid id = Guid.Parse("dc6d19b6-72ba-479c-8d04-0a360dd1399e");
+        private readonly object scanLock = new object();
+        private readonly SteamUpdateCheckerSettingsViewModel settings;
+
+        private SidebarItem sidebarItem;
+        private TopPanelItem topPanelItem;
+        private bool isScanning;
+        private int scanProgressValue;
+        private int scanProgressMaximum;
+        private ScanSummary lastSummary;
+        private TagChangeSummary lastTagChanges = new TagChangeSummary();
 
         public override Guid Id
         {
@@ -23,9 +39,33 @@ namespace SteamUpdateChecker
         public SteamUpdateCheckerPlugin(IPlayniteAPI api) : base(api)
         {
             appIdResolver = new SteamAppIdResolver(api);
+            settings = new SteamUpdateCheckerSettingsViewModel(this);
             Properties = new GenericPluginProperties
             {
-                HasSettings = false
+                HasSettings = true
+            };
+        }
+
+        public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
+        {
+            RefreshUiExtensionItems();
+
+            if (settings.Settings.AutoScanOnStartup)
+            {
+                StartScan(ScanTrigger.Startup);
+            }
+        }
+
+        public override ISettings GetSettings(bool firstRunSettings)
+        {
+            return settings;
+        }
+
+        public override UserControl GetSettingsView(bool firstRunSettings)
+        {
+            return new SteamUpdateCheckerSettingsView
+            {
+                DataContext = settings
             };
         }
 
@@ -37,52 +77,259 @@ namespace SteamUpdateChecker
                 {
                     Description = "\u68c0\u67e5 Steam \u66f4\u65b0\u52a8\u6001",
                     MenuSection = "@Steam Update Checker",
-                    Action = _ => ScanLibrary()
+                    Action = _ => StartManualScan()
                 }
             };
         }
 
-        private void ScanLibrary()
+        public override IEnumerable<SidebarItem> GetSidebarItems()
         {
-            var inputs = PlayniteApi.Database.Games
+            EnsureUiItems();
+            RefreshUiExtensionItems();
+            return new[] { sidebarItem };
+        }
+
+        public override IEnumerable<TopPanelItem> GetTopPanelItems()
+        {
+            EnsureUiItems();
+            RefreshUiExtensionItems();
+            return new[] { topPanelItem };
+        }
+
+        public void StartManualScan()
+        {
+            StartScan(ScanTrigger.Manual);
+        }
+
+        public void ShowLastScanResults()
+        {
+            if (lastSummary == null)
+            {
+                StartManualScan();
+                return;
+            }
+
+            ScanResultWindow.Show(
+                PlayniteApi,
+                lastSummary.ToDialogText(lastTagChanges.Added, lastTagChanges.Removed));
+        }
+
+        public void RefreshUiExtensionItems()
+        {
+            EnsureUiItems();
+
+            var pendingCount = GetPendingUpdateGames().Count;
+            var scanText = scanProgressMaximum > 0
+                ? scanProgressValue + "/" + scanProgressMaximum
+                : string.Empty;
+
+            sidebarItem.Visible = settings.Settings.ShowSidebarIndicator;
+            sidebarItem.Title = isScanning
+                ? "Steam \u68c0\u67e5\u4e2d " + scanText
+                : "Steam \u5f85\u66f4\u65b0: " + pendingCount;
+            sidebarItem.ProgressMaximum = isScanning ? Math.Max(1, scanProgressMaximum) : 0;
+            sidebarItem.ProgressValue = isScanning ? scanProgressValue : 0;
+
+            topPanelItem.Visible = settings.Settings.ShowTopPanelIndicator;
+            topPanelItem.Title = isScanning
+                ? "Steam \u68c0\u67e5\u4e2d"
+                : "Steam \u66f4\u65b0 " + pendingCount;
+        }
+
+        internal List<Game> GetPendingUpdateGames()
+        {
+            var updateTag = FindUpdateTag();
+            if (updateTag == null)
+            {
+                return new List<Game>();
+            }
+
+            return PlayniteApi.Database.Games
+                .Where(game => game.TagIds != null && game.TagIds.Contains(updateTag.Id))
+                .ToList();
+        }
+
+        internal void SelectGame(Guid gameId)
+        {
+            PlayniteApi.MainView.SwitchToLibraryView();
+            PlayniteApi.MainView.SelectGame(gameId);
+        }
+
+        private void StartScan(ScanTrigger trigger)
+        {
+            lock (scanLock)
+            {
+                if (isScanning)
+                {
+                    if (trigger == ScanTrigger.Manual)
+                    {
+                        PlayniteApi.Dialogs.ShowMessage(
+                            "\u5df2\u7ecf\u6709\u4e00\u4e2a Steam \u66f4\u65b0\u68c0\u67e5\u5728\u8fd0\u884c\u3002",
+                            "Steam Update Checker");
+                    }
+
+                    return;
+                }
+
+                isScanning = true;
+                scanProgressValue = 0;
+                scanProgressMaximum = 0;
+            }
+
+            RefreshUiExtensionItems();
+
+            Task.Run(() => ExecuteScan(trigger));
+        }
+
+        private void ExecuteScan(ScanTrigger trigger)
+        {
+            ScanSummary summary = null;
+            Exception failure = null;
+
+            try
+            {
+                if (trigger == ScanTrigger.Startup && settings.Settings.StartupScanDelaySeconds > 0)
+                {
+                    Thread.Sleep(TimeSpan.FromSeconds(settings.Settings.StartupScanDelaySeconds));
+                }
+
+                var inputs = InvokeOnUi(BuildInputs);
+                summary = RunScan(inputs);
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+                logger.Error(exception, "Steam update scan failed.");
+            }
+
+            BeginOnUi(() => CompleteScan(trigger, summary ?? new ScanSummary(), failure));
+        }
+
+        private List<GameScanInput> BuildInputs()
+        {
+            return PlayniteApi.Database.Games
                 .Select(game => appIdResolver.BuildInput(game))
                 .ToList();
+        }
 
+        private ScanSummary RunScan(List<GameScanInput> inputs)
+        {
             var summary = new ScanSummary();
 
-            PlayniteApi.Dialogs.ActivateGlobalProgress(progress =>
+            BeginOnUi(() =>
             {
-                progress.ProgressMaxValue = inputs.Count;
-                progress.CurrentProgressValue = 0;
-
-                using (var client = new SteamEventClient())
-                {
-                    var eventCache = new Dictionary<int, SteamUpdateEvent>();
-                    var errorCache = new Dictionary<int, string>();
-
-                    foreach (var input in inputs)
-                    {
-                        if (progress.CancelToken.IsCancellationRequested)
-                        {
-                            summary.Cancelled = true;
-                            break;
-                        }
-
-                        progress.Text = "\u68c0\u67e5 " + input.Name;
-                        summary.Results.Add(ScanGame(input, client, eventCache, errorCache, progress.CancelToken));
-                        progress.CurrentProgressValue += 1;
-                    }
-                }
-            }, new GlobalProgressOptions("\u68c0\u67e5 Steam \u66f4\u65b0\u52a8\u6001", true)
-            {
-                IsIndeterminate = false
+                scanProgressMaximum = inputs.Count;
+                scanProgressValue = 0;
+                RefreshUiExtensionItems();
             });
 
-            var tagChanges = ApplyTags(summary);
-            PlayniteApi.Dialogs.ShowSelectableString(
-                "\u626b\u63cf\u5b8c\u6210\u3002\u4e0b\u9762\u7684\u6587\u672c\u53ef\u4ee5\u590d\u5236\u3002",
-                "Steam Update Checker",
-                summary.ToDialogText(tagChanges.Added, tagChanges.Removed));
+            using (var client = new SteamEventClient())
+            {
+                var eventCache = new Dictionary<int, SteamUpdateEvent>();
+                var errorCache = new Dictionary<int, string>();
+
+                for (var index = 0; index < inputs.Count; index++)
+                {
+                    var input = inputs[index];
+                    var currentProgress = index + 1;
+                    BeginOnUi(() =>
+                    {
+                        scanProgressValue = currentProgress;
+                        RefreshUiExtensionItems();
+                    });
+
+                    summary.Results.Add(ScanGame(input, client, eventCache, errorCache, CancellationToken.None));
+                }
+            }
+
+            return summary;
+        }
+
+        private void CompleteScan(ScanTrigger trigger, ScanSummary summary, Exception failure)
+        {
+            TagChangeSummary tagChanges;
+            if (failure == null)
+            {
+                tagChanges = ApplyTags(summary);
+            }
+            else
+            {
+                tagChanges = new TagChangeSummary();
+            }
+
+            lastSummary = summary;
+            lastTagChanges = tagChanges;
+
+            lock (scanLock)
+            {
+                isScanning = false;
+                scanProgressValue = 0;
+                scanProgressMaximum = 0;
+            }
+
+            RefreshUiExtensionItems();
+
+            if (failure != null)
+            {
+                if (trigger == ScanTrigger.Manual)
+                {
+                    PlayniteApi.Dialogs.ShowErrorMessage(failure.GetBaseException().Message, "Steam Update Checker");
+                }
+                else
+                {
+                    ShowStartupNotification(summary, failure);
+                }
+
+                return;
+            }
+
+            if (trigger == ScanTrigger.Manual)
+            {
+                ShowLastScanResults();
+            }
+            else
+            {
+                ShowStartupNotification(summary, null);
+            }
+        }
+
+        private void ShowStartupNotification(ScanSummary summary, Exception failure)
+        {
+            if (!settings.Settings.ShowNotificationAfterStartupScan)
+            {
+                return;
+            }
+
+            PlayniteApi.Notifications.Remove(NotificationId);
+
+            if (failure != null)
+            {
+                PlayniteApi.Notifications.Add(new NotificationMessage(
+                    NotificationId,
+                    "Steam Update Checker failed: " + failure.GetBaseException().Message,
+                    NotificationType.Error,
+                    ShowLastScanResults));
+                return;
+            }
+
+            var updateCount = summary.Count(ScanStatus.UpdateAvailable);
+            var errorCount = summary.Count(ScanStatus.Error);
+            if (updateCount > 0)
+            {
+                PlayniteApi.Notifications.Add(new NotificationMessage(
+                    NotificationId,
+                    "Steam Update Checker: " + updateCount + " games may need updates.",
+                    NotificationType.Info,
+                    ShowLastScanResults));
+            }
+            else if (errorCount > 0)
+            {
+                PlayniteApi.Notifications.Add(new NotificationMessage(
+                    NotificationId,
+                    "Steam Update Checker: " + errorCount + " games could not be checked.",
+                    NotificationType.Error,
+                    ShowLastScanResults));
+            }
         }
 
         private static GameScanResult ScanGame(
@@ -90,7 +337,7 @@ namespace SteamUpdateChecker
             SteamEventClient client,
             Dictionary<int, SteamUpdateEvent> eventCache,
             Dictionary<int, string> errorCache,
-            System.Threading.CancellationToken cancellationToken)
+            CancellationToken cancellationToken)
         {
             var result = new GameScanResult
             {
@@ -229,10 +476,63 @@ namespace SteamUpdateChecker
                 string.Equals(tag.Name, UpdateTagName, StringComparison.OrdinalIgnoreCase));
         }
 
-        private sealed class TagChangeSummary
+        private void EnsureUiItems()
         {
-            public int Added { get; set; }
-            public int Removed { get; set; }
+            if (sidebarItem == null)
+            {
+                sidebarItem = new SidebarItem
+                {
+                    Type = SiderbarItemType.View,
+                    Title = "Steam \u5f85\u66f4\u65b0: 0",
+                    Visible = true,
+                    Opened = () => new PendingUpdatesView(this)
+                };
+            }
+
+            if (topPanelItem == null)
+            {
+                topPanelItem = new TopPanelItem
+                {
+                    Title = "Steam \u66f4\u65b0 0",
+                    Visible = true,
+                    Activated = ShowLastScanResults
+                };
+            }
+        }
+
+        private void BeginOnUi(Action action)
+        {
+            var dispatcher = GetDispatcher();
+            if (dispatcher == null || dispatcher.CheckAccess())
+            {
+                action();
+            }
+            else
+            {
+                dispatcher.BeginInvoke(action);
+            }
+        }
+
+        private T InvokeOnUi<T>(Func<T> action)
+        {
+            var dispatcher = GetDispatcher();
+            if (dispatcher == null || dispatcher.CheckAccess())
+            {
+                return action();
+            }
+
+            return (T)dispatcher.Invoke(action);
+        }
+
+        private Dispatcher GetDispatcher()
+        {
+            return PlayniteApi.MainView == null ? null : PlayniteApi.MainView.UIDispatcher;
+        }
+
+        private enum ScanTrigger
+        {
+            Manual,
+            Startup
         }
     }
 }

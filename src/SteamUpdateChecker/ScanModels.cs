@@ -195,6 +195,12 @@ namespace SteamUpdateChecker
         public string Url { get; set; }
     }
 
+    internal sealed class TagChangeSummary
+    {
+        public int Added { get; set; }
+        public int Removed { get; set; }
+    }
+
     internal static class DateTimeHelpers
     {
         public static DateTime? Max(DateTime? left, DateTime? right)
