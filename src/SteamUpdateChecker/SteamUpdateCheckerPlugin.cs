@@ -20,6 +20,8 @@ namespace SteamUpdateChecker
     {
         private const string UpdateTagName = "Steam Update Available";
         private const string NotificationId = "SteamUpdateChecker.UpdateStatus";
+        private const string GameMenuNotificationId = "SteamUpdateChecker.GameMenuStatus";
+        private const string UpdateReferenceNotificationId = "SteamUpdateChecker.UpdateReferenceTime";
         private const string GameDetailsElementName = "SteamUpdateStatus";
         private static readonly ILogger logger = LogManager.GetLogger();
 
@@ -27,6 +29,7 @@ namespace SteamUpdateChecker
         private readonly Guid id = Guid.Parse("dc6d19b6-72ba-479c-8d04-0a360dd1399e");
         private readonly object scanLock = new object();
         private readonly SteamUpdateCheckerSettingsViewModel settings;
+        private readonly SteamUpdateStatusCache statusCache;
 
         private SidebarItem sidebarItem;
         private TopPanelItem topPanelItem;
@@ -48,6 +51,7 @@ namespace SteamUpdateChecker
         {
             appIdResolver = new SteamAppIdResolver(api);
             settings = new SteamUpdateCheckerSettingsViewModel(this);
+            statusCache = new SteamUpdateStatusCache(GetPluginUserDataPath());
             Properties = new GenericPluginProperties
             {
                 HasSettings = true
@@ -116,7 +120,19 @@ namespace SteamUpdateChecker
                     Action = actionArgs =>
                     {
                         var ids = actionArgs.Games.Select(game => game.Id).ToList();
-                        StartScan(ScanTrigger.Manual, ids);
+                        StartScan(ScanTrigger.GameMenu, ids);
+                    }
+                },
+                new GameMenuItem
+                {
+                    Description = args.Games.Count == 1
+                        ? "\u66f4\u65b0\u8be5\u6e38\u620f\u7684\u5bf9\u6bd4\u65f6\u95f4"
+                        : "\u66f4\u65b0\u6240\u9009\u6e38\u620f\u7684\u5bf9\u6bd4\u65f6\u95f4",
+                    MenuSection = "@Steam Update Checker",
+                    Action = actionArgs =>
+                    {
+                        var ids = actionArgs.Games.Select(game => game.Id).ToList();
+                        UpdateReferenceTime(ids);
                     }
                 }
             };
@@ -221,6 +237,17 @@ namespace SteamUpdateChecker
                 : lastSummary.Results.LastOrDefault(result => result.Input.Game.Id == gameId);
         }
 
+        internal SteamUpdateEvent GetLatestKnownSteamEvent(Guid gameId)
+        {
+            var result = GetLastScanResult(gameId);
+            if (result != null && result.LatestSteamEvent != null)
+            {
+                return result.LatestSteamEvent;
+            }
+
+            return statusCache.GetLatestEvent(gameId);
+        }
+
         internal bool ShouldShowGameDetailsStatus(Game game)
         {
             if (game == null || !settings.Settings.ShowGameDetailsStatus)
@@ -244,6 +271,13 @@ namespace SteamUpdateChecker
                             "\u5df2\u7ecf\u6709\u4e00\u4e2a Steam \u66f4\u65b0\u68c0\u67e5\u5728\u8fd0\u884c\u3002",
                             "Steam Update Checker");
                     }
+                    else if (trigger == ScanTrigger.GameMenu)
+                    {
+                        PlayniteApi.Notifications.Add(
+                            GameMenuNotificationId,
+                            "\u5df2\u7ecf\u6709\u4e00\u4e2a Steam \u66f4\u65b0\u68c0\u67e5\u5728\u8fd0\u884c\u3002",
+                            NotificationType.Info);
+                    }
 
                     return;
                 }
@@ -255,7 +289,7 @@ namespace SteamUpdateChecker
 
             BeginOnUi(RefreshUiExtensionItems);
 
-            if (trigger == ScanTrigger.Startup)
+            if (trigger == ScanTrigger.Startup || trigger == ScanTrigger.GameMenu)
             {
                 Task.Run(() => ExecuteScanSilently(trigger, gameIds));
             }
@@ -371,6 +405,7 @@ namespace SteamUpdateChecker
             {
                 var eventCache = new Dictionary<int, SteamUpdateEvent>();
                 var errorCache = new Dictionary<int, string>();
+                var checkUninstalledGames = settings.Settings.CheckUninstalledGames;
 
                 for (var index = 0; index < inputs.Count; index++)
                 {
@@ -383,7 +418,7 @@ namespace SteamUpdateChecker
                         inputs.Count,
                         "\u6b63\u5728\u68c0\u67e5 " + input.Name + " (" + currentProgress + "/" + inputs.Count + ")");
 
-                    summary.Results.Add(ScanGame(input, client, eventCache, errorCache, cancellationToken));
+                    summary.Results.Add(ScanGame(input, client, eventCache, errorCache, checkUninstalledGames, cancellationToken));
                 }
             }
 
@@ -426,6 +461,17 @@ namespace SteamUpdateChecker
 
             lastSummary = summary;
             lastTagChanges = tagChanges;
+            if (failure == null)
+            {
+                try
+                {
+                    statusCache.UpdateFromSummary(summary);
+                }
+                catch (Exception exception)
+                {
+                    logger.Error(exception, "Failed to update Steam update status cache.");
+                }
+            }
 
             lock (scanLock)
             {
@@ -443,6 +489,10 @@ namespace SteamUpdateChecker
                 {
                     PlayniteApi.Dialogs.ShowErrorMessage(failure.GetBaseException().Message, "Steam Update Checker");
                 }
+                else if (trigger == ScanTrigger.GameMenu)
+                {
+                    ShowGameMenuScanNotification(summary, failure);
+                }
                 else
                 {
                     ShowStartupNotification(summary, failure);
@@ -455,10 +505,56 @@ namespace SteamUpdateChecker
             {
                 ShowLastScanResults();
             }
+            else if (trigger == ScanTrigger.GameMenu)
+            {
+                ShowGameMenuScanNotification(summary, null);
+            }
             else
             {
                 ShowStartupNotification(summary, null);
             }
+        }
+
+        private void ShowGameMenuScanNotification(ScanSummary summary, Exception failure)
+        {
+            PlayniteApi.Notifications.Remove(GameMenuNotificationId);
+
+            if (failure != null)
+            {
+                PlayniteApi.Notifications.Add(new NotificationMessage(
+                    GameMenuNotificationId,
+                    "Steam Update Checker failed: " + failure.GetBaseException().Message,
+                    NotificationType.Error,
+                    ShowLastScanResults));
+                return;
+            }
+
+            var updateCount = summary.Count(ScanStatus.UpdateAvailable);
+            var currentCount = summary.Count(ScanStatus.Current);
+            var errorCount = summary.Count(ScanStatus.Error);
+            var checkedCount = summary.Results.Count(result =>
+                result.Status != ScanStatus.SkippedSteamLibraryGame &&
+                result.Status != ScanStatus.SkippedNotInstalled);
+
+            var message = "Steam Update Checker: \u5df2\u68c0\u67e5 " + checkedCount + " \u4e2a\u6e38\u620f";
+            if (updateCount > 0)
+            {
+                message += "\uff0c" + updateCount + " \u4e2a\u53ef\u80fd\u9700\u8981\u66f4\u65b0\u3002";
+            }
+            else if (errorCount > 0)
+            {
+                message += "\uff0c" + errorCount + " \u4e2a\u68c0\u67e5\u5931\u8d25\u3002";
+            }
+            else
+            {
+                message += "\uff0c" + currentCount + " \u4e2a\u5df2\u662f\u6700\u65b0\u3002";
+            }
+
+            PlayniteApi.Notifications.Add(new NotificationMessage(
+                GameMenuNotificationId,
+                message,
+                errorCount > 0 ? NotificationType.Error : NotificationType.Info,
+                ShowLastScanResults));
         }
 
         private void ShowStartupNotification(ScanSummary summary, Exception failure)
@@ -500,11 +596,165 @@ namespace SteamUpdateChecker
             }
         }
 
+        private void UpdateReferenceTime(List<Guid> gameIds)
+        {
+            if (gameIds == null || gameIds.Count == 0)
+            {
+                return;
+            }
+
+            var inputs = InvokeOnUi(() => BuildReferenceTimeUpdateInputs(gameIds));
+            Task.Run(() =>
+            {
+                var results = inputs.Select(input => new ReferenceTimeUpdateResult
+                {
+                    GameId = input.GameId,
+                    GameName = input.GameName,
+                    InstallSize = CalculateInstallSize(input.InstallDirectory)
+                }).ToList();
+
+                BeginOnUi(() => CompleteReferenceTimeUpdate(results));
+            });
+        }
+
+        private List<ReferenceTimeUpdateInput> BuildReferenceTimeUpdateInputs(List<Guid> gameIds)
+        {
+            var idSet = new HashSet<Guid>(gameIds);
+            return PlayniteApi.Database.Games
+                .Where(game => idSet.Contains(game.Id))
+                .Select(game => new ReferenceTimeUpdateInput
+                {
+                    GameId = game.Id,
+                    GameName = game.Name,
+                    InstallDirectory = ExpandGameString(game, game.InstallDirectory)
+                })
+                .ToList();
+        }
+
+        private void CompleteReferenceTimeUpdate(List<ReferenceTimeUpdateResult> results)
+        {
+            var now = DateTime.Now;
+            var resultMap = results.ToDictionary(result => result.GameId);
+            var updateTag = FindUpdateTag();
+            var gamesToUpdate = PlayniteApi.Database.Games
+                .Where(game => resultMap.ContainsKey(game.Id))
+                .ToList();
+
+            var recalculatedSizeCount = 0;
+            var clearedTagCount = 0;
+            foreach (var game in gamesToUpdate)
+            {
+                ReferenceTimeUpdateResult result;
+                if (!resultMap.TryGetValue(game.Id, out result))
+                {
+                    continue;
+                }
+
+                game.LastActivity = now;
+                if (result.InstallSize.HasValue)
+                {
+                    game.InstallSize = result.InstallSize;
+                    game.LastSizeScanDate = now;
+                    recalculatedSizeCount += 1;
+                }
+
+                if (updateTag != null && game.TagIds != null && game.TagIds.Remove(updateTag.Id))
+                {
+                    clearedTagCount += 1;
+                }
+            }
+
+            if (gamesToUpdate.Count > 0)
+            {
+                PlayniteApi.Database.Games.Update(gamesToUpdate);
+            }
+
+            RefreshUiExtensionItems();
+            NotifyGameDetailsStatusChanged();
+
+            PlayniteApi.Notifications.Remove(UpdateReferenceNotificationId);
+            PlayniteApi.Notifications.Add(
+                UpdateReferenceNotificationId,
+                "\u5df2\u66f4\u65b0 " + gamesToUpdate.Count + " \u4e2a\u6e38\u620f\u7684\u6700\u8fd1\u6d3b\u52a8\u65f6\u95f4\uff0c\u91cd\u65b0\u8ba1\u7b97 " +
+                    recalculatedSizeCount + " \u4e2a\u5360\u7528\u7a7a\u95f4\uff0c\u6e05\u9664 " + clearedTagCount + " \u4e2a\u5f85\u66f4\u65b0\u6807\u8bb0\u3002",
+                NotificationType.Info);
+        }
+
+        private static ulong? CalculateInstallSize(string installDirectory)
+        {
+            if (string.IsNullOrWhiteSpace(installDirectory) || !System.IO.Directory.Exists(installDirectory))
+            {
+                return null;
+            }
+
+            ulong total = 0;
+            var directories = new Stack<string>();
+            directories.Push(installDirectory);
+
+            while (directories.Count > 0)
+            {
+                var directory = directories.Pop();
+                try
+                {
+                    foreach (var file in System.IO.Directory.EnumerateFiles(directory))
+                    {
+                        try
+                        {
+                            total += (ulong)new System.IO.FileInfo(file).Length;
+                        }
+                        catch
+                        {
+                            // Ignore files that disappear or cannot be read.
+                        }
+                    }
+
+                    foreach (var subdirectory in System.IO.Directory.EnumerateDirectories(directory))
+                    {
+                        try
+                        {
+                            if ((System.IO.File.GetAttributes(subdirectory) & System.IO.FileAttributes.ReparsePoint) == 0)
+                            {
+                                directories.Push(subdirectory);
+                            }
+                        }
+                        catch
+                        {
+                            // Ignore inaccessible subdirectories.
+                        }
+                    }
+                }
+                catch
+                {
+                    // Ignore inaccessible directories and continue with the rest.
+                }
+            }
+
+            return total;
+        }
+
+        private string ExpandGameString(Game game, string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+
+            try
+            {
+                return PlayniteApi.ExpandGameVariables(game, value);
+            }
+            catch
+            {
+                return value;
+            }
+        }
+
         private static GameScanResult ScanGame(
             GameScanInput input,
             SteamEventClient client,
             Dictionary<int, SteamUpdateEvent> eventCache,
             Dictionary<int, string> errorCache,
+            bool checkUninstalledGames,
             CancellationToken cancellationToken)
         {
             var result = new GameScanResult
@@ -512,7 +762,7 @@ namespace SteamUpdateChecker
                 Input = input
             };
 
-            if (!input.IsInstalled)
+            if (!input.IsInstalled && !checkUninstalledGames)
             {
                 result.Status = ScanStatus.SkippedNotInstalled;
                 return result;
@@ -809,7 +1059,22 @@ namespace SteamUpdateChecker
         private enum ScanTrigger
         {
             Manual,
-            Startup
+            Startup,
+            GameMenu
+        }
+
+        private sealed class ReferenceTimeUpdateInput
+        {
+            public Guid GameId { get; set; }
+            public string GameName { get; set; }
+            public string InstallDirectory { get; set; }
+        }
+
+        private sealed class ReferenceTimeUpdateResult
+        {
+            public Guid GameId { get; set; }
+            public string GameName { get; set; }
+            public ulong? InstallSize { get; set; }
         }
     }
 }

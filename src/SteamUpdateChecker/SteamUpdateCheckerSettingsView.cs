@@ -22,6 +22,10 @@ namespace SteamUpdateChecker
                 "Settings.ShowNotificationAfterStartupScan"));
 
             root.Children.Add(CreateCheckBox(
+                "\u540c\u65f6\u68c0\u67e5\u672a\u5b89\u88c5\u6e38\u620f\uff08\u9700\u8981\u80fd\u8bc6\u522b Steam AppID \u548c\u5bf9\u6bd4\u65f6\u95f4\uff09",
+                "Settings.CheckUninstalledGames"));
+
+            root.Children.Add(CreateCheckBox(
                 "\u5728\u4fa7\u8fb9\u680f\u663e\u793a Steam \u5f85\u66f4\u65b0\u5165\u53e3",
                 "Settings.ShowSidebarIndicator"));
 

@@ -57,6 +57,7 @@
     <Compile Include="SteamUpdateCheckerSettings.cs" />
     <Compile Include="SteamUpdateCheckerSettingsView.cs" />
     <Compile Include="SteamUpdateCheckerPlugin.cs" />
+    <Compile Include="SteamUpdateStatusCache.cs" />
     <Compile Include="SteamUpdateStatusControl.cs" />
   </ItemGroup>
   <ItemGroup>

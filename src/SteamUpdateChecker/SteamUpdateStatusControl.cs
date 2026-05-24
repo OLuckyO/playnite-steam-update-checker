@@ -19,13 +19,14 @@ namespace SteamUpdateChecker
 
             root = new Border
             {
-                CornerRadius = new CornerRadius(4),
+                CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(214, 185, 64)),
-                Background = new SolidColorBrush(Color.FromArgb(34, 214, 185, 64)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(72, 255, 255, 255)),
+                Background = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
                 Padding = new Thickness(12),
                 Margin = new Thickness(0, 0, 0, 10)
             };
+            root.SetResourceReference(Border.BorderBrushProperty, "PanelSeparatorBrush");
 
             var panel = new StackPanel();
             statusText = new TextBlock
@@ -33,6 +34,7 @@ namespace SteamUpdateChecker
                 FontWeight = FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap
             };
+            statusText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             panel.Children.Add(statusText);
 
             detailText = new TextBlock
@@ -41,11 +43,13 @@ namespace SteamUpdateChecker
                 Opacity = 0.85,
                 TextWrapping = TextWrapping.Wrap
             };
+            detailText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             panel.Children.Add(detailText);
 
             root.Child = panel;
             Content = root;
             plugin.GameDetailsStatusChanged += OnGameDetailsStatusChanged;
+            Loaded += OnLoaded;
             Unloaded += OnUnloaded;
             UpdateStatus(GameContext);
         }
@@ -61,9 +65,19 @@ namespace SteamUpdateChecker
             UpdateStatus(GameContext);
         }
 
+        private void OnLoaded(object sender, RoutedEventArgs args)
+        {
+            var panelBackground = TryFindResource("DetailsViewPanelBackgroundBrush") as Brush;
+            if (panelBackground != null)
+            {
+                root.Background = panelBackground;
+            }
+        }
+
         private void OnUnloaded(object sender, RoutedEventArgs args)
         {
             plugin.GameDetailsStatusChanged -= OnGameDetailsStatusChanged;
+            Loaded -= OnLoaded;
             Unloaded -= OnUnloaded;
         }
 
@@ -77,15 +91,15 @@ namespace SteamUpdateChecker
 
             Visibility = Visibility.Visible;
 
-            var result = plugin.GetLastScanResult(game.Id);
+            var latestEvent = plugin.GetLatestKnownSteamEvent(game.Id);
             statusText.Text = "Steam \u66f4\u65b0\u72b6\u6001\uff1a\u5f85\u66f4\u65b0";
 
-            if (result != null && result.LatestSteamEvent != null)
+            if (latestEvent != null)
             {
                 detailText.Text = "\u6700\u65b0 Steam \u66f4\u65b0\uff1a" +
-                    DateTimeHelpers.Format(result.LatestSteamEvent.PublishedAt) +
+                    DateTimeHelpers.Format(latestEvent.PublishedAt) +
                     "  " +
-                    result.LatestSteamEvent.Title;
+                    latestEvent.Title;
             }
             else
             {

@@ -86,8 +86,11 @@ namespace SteamUpdateChecker
             var builder = new StringBuilder();
             builder.AppendLine("Steam Update Checker \u626b\u63cf\u7ed3\u679c");
             builder.AppendLine();
-            builder.AppendLine("\u5df2\u5b89\u88c5\u975e Steam \u6e38\u620f: " + CountScannedCandidates());
-            builder.AppendLine("\u53d1\u73b0 AppID: " + Results.Count(result => result.Input.AppId.HasValue && !result.Input.IsSteamLibraryGame && result.Input.IsInstalled));
+            builder.AppendLine("\u68c0\u67e5\u5019\u9009\u6e38\u620f: " + CountScannedCandidates());
+            builder.AppendLine("\u53d1\u73b0 AppID: " + Results.Count(result =>
+                result.Input.AppId.HasValue &&
+                result.Status != ScanStatus.SkippedSteamLibraryGame &&
+                result.Status != ScanStatus.SkippedNotInstalled));
             builder.AppendLine("\u53ef\u80fd\u9700\u8981\u66f4\u65b0: " + Count(ScanStatus.UpdateAvailable));
             builder.AppendLine("\u5df2\u662f\u6700\u65b0: " + Count(ScanStatus.Current));
             builder.AppendLine("\u65e0 Steam \u66f4\u65b0/\u8865\u4e01\u4e8b\u4ef6: " + Count(ScanStatus.NoSteamUpdateEvents));
@@ -186,7 +189,7 @@ namespace SteamUpdateChecker
         }
     }
 
-    internal sealed class SteamUpdateEvent
+    public sealed class SteamUpdateEvent
     {
         public string Id { get; set; }
         public int EventType { get; set; }

@@ -10,6 +10,7 @@ namespace SteamUpdateChecker
     {
         public bool AutoScanOnStartup { get; set; }
         public bool ShowNotificationAfterStartupScan { get; set; }
+        public bool CheckUninstalledGames { get; set; }
         public bool ShowSidebarIndicator { get; set; }
         public bool ShowGameDetailsStatus { get; set; }
         public int StartupScanDelaySeconds { get; set; }
@@ -18,6 +19,7 @@ namespace SteamUpdateChecker
         {
             AutoScanOnStartup = false;
             ShowNotificationAfterStartupScan = false;
+            CheckUninstalledGames = false;
             ShowSidebarIndicator = true;
             ShowGameDetailsStatus = true;
             StartupScanDelaySeconds = 10;
@@ -29,6 +31,7 @@ namespace SteamUpdateChecker
             {
                 AutoScanOnStartup = AutoScanOnStartup,
                 ShowNotificationAfterStartupScan = ShowNotificationAfterStartupScan,
+                CheckUninstalledGames = CheckUninstalledGames,
                 ShowSidebarIndicator = ShowSidebarIndicator,
                 ShowGameDetailsStatus = ShowGameDetailsStatus,
                 StartupScanDelaySeconds = StartupScanDelaySeconds
